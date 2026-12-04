@@ -244,6 +244,48 @@ def _create_runfiles_collection(*, ctx, venv_toolchain, py_toolchain, runfiles, 
         # When creating json manifests, all other runfiles will be required.
         output_runfiles = runfiles
 
+    exclude_files_set = {file: None for file in exclude_files.to_list()}
+
+    workspace_name = ctx.workspace_name
+
+    def _is_excluded(file):
+        if file in exclude_files_set:
+            return True
+        if static_repo_set:
+            repo = file.owner.workspace_name if file.owner.workspace_name else workspace_name
+            if repo in static_repo_set:
+                return True
+        return False
+
+    if not use_zip:
+        # A manifest is only a reformatting of data known at analysis time, so
+        # it's written directly instead of spawning an interpreter for it.
+        def _manifest_entry_map(file):
+            if _is_excluded(file):
+                return None
+            return "    {}: {}".format(
+                json.encode(file.path),
+                json.encode(_rlocationpath(file, workspace_name)),
+            )
+
+        manifest = ctx.actions.args()
+        manifest.set_param_file_format("multiline")
+        manifest.add_joined(
+            runfiles.files,
+            join_with = ",\n",
+            format_joined = "{\n%s\n}",
+            map_each = _manifest_entry_map,
+            allow_closure = True,
+            expand_directories = False,
+            omit_if_empty = False,
+        )
+        ctx.actions.write(
+            output = output,
+            content = manifest,
+        )
+
+        return output, output_runfiles
+
     python_args = create_python_startup_args(ctx = ctx, version_info = py_runtime.interpreter_version_info)
 
     python_args.add(venv_toolchain.runfiles_maker)
@@ -253,17 +295,9 @@ def _create_runfiles_collection(*, ctx, venv_toolchain, py_toolchain, runfiles, 
     runfiles_args = ctx.actions.args()
     runfiles_args.use_param_file("@%s", use_always = True)
 
-    exclude_files_set = {file: None for file in exclude_files.to_list()}
-
-    workspace_name = ctx.workspace_name
-
     def _runfiles_filter_map(file):
-        if file in exclude_files_set:
+        if _is_excluded(file):
             return None
-        if static_repo_set:
-            repo = file.owner.workspace_name if file.owner.workspace_name else workspace_name
-            if repo in static_repo_set:
-                return None
         return "{}={}".format(file.path, _rlocationpath(file, workspace_name))
 
     runfiles_args.add_all(

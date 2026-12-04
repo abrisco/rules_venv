@@ -28,27 +28,30 @@ def _find_action(actions, mnemonic):
             return action
     fail("Failed to find {} action".format(mnemonic))
 
+def _find_manifest_action(actions):
+    for action in actions:
+        for output in action.outputs.to_list():
+            if output.basename.endswith(".venv_runfiles.json"):
+                return action
+    fail("Failed to find the action writing the venv runfiles manifest")
+
 def _staged_basenames(action):
     """The basenames the venv is assembled from.
 
-    The manifest the venv is built from is written by an action whose
-    inputs are empty -- the files it names travel as arguments -- so what
-    reaches the venv has to be read off the command line. Each entry is
-    `execpath=rlocationpath`; only the tail is wanted.
+    The manifest the venv is built from is written at analysis time, so
+    what reaches the venv is read off the content of the write. It maps
+    execpaths to rlocationpaths; only the tail of the latter is wanted.
 
     Args:
-        action (Action): The `PyVenvRunfiles` action building the manifest.
+        action (Action): The action writing the manifest.
 
     Returns:
         dict: The basenames staged in the venv, as a set.
     """
-    staged = {}
-    for arg in action.argv:
-        _, separator, rlocationpath = arg.partition("=")
-        if not separator:
-            continue
-        staged[rlocationpath.rpartition("/")[2]] = None
-    return staged
+    return {
+        rlocationpath.rpartition("/")[2]: None
+        for rlocationpath in json.decode(action.content).values()
+    }
 
 def _pruning_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -82,7 +85,7 @@ def _pruning_test_impl(ctx):
     # be an input of the action without reaching it, so what the action
     # analyzes is asserted there rather than on the inputs.
     if ctx.attr.stages:
-        staged = _staged_basenames(_find_action(target.actions, "PyVenvRunfiles"))
+        staged = _staged_basenames(_find_manifest_action(target.actions))
         for basename in ctx.attr.stages:
             asserts.true(
                 env,
