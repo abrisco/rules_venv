@@ -275,11 +275,6 @@ def install_files(
             install_fn(abs_src, abs_dest)
 
 
-def _restore_sigint() -> None:
-    """Restore SIGINT to SIG_DFL. Used as `preexec_fn` for child processes."""
-    signal.signal(signal.SIGINT, signal.SIG_DFL)
-
-
 def rmtree(path: Path | str) -> None:
     """Attempt to delete a directory tree."""
     # Here we use `TemporaryDirectory` to wrap the path to delete and delete it.
@@ -293,6 +288,69 @@ def rmtree(path: Path | str) -> None:
 
     # Cleanup the parent directory.
     wrapper.cleanup()
+
+
+def spawn_reaper(path: Path) -> int:
+    """Start a detached process that deletes `path` once this one is gone.
+
+    The reaper blocks on the read end of a pipe whose write end is returned
+    here and is inherited across `exec`. The kernel closes that end when the
+    last process holding it dies, however it dies, so the reaper needs no
+    cooperation from the process it outlives and a `SIGKILL` is covered.
+
+    Args:
+        path: The directory to delete.
+
+    Returns:
+        The inheritable file descriptor which keeps `path` alive.
+    """
+    if sys.platform == "win32":
+        raise NotImplementedError("Windows cannot fork a reaper.")
+
+    read_fd, write_fd = os.pipe()
+
+    pid = os.fork()
+    if pid == 0:
+        try:
+            # A session of its own keeps signals aimed at the program's
+            # process group, such as Ctrl+C, from reaching the reaper. The
+            # second fork hands it to init so the program never sees a child
+            # it did not spawn.
+            os.setsid()
+            if os.fork() > 0:
+                os._exit(0)
+
+            # Let go of everything inherited from the caller, including the
+            # write end of the pipe, so nothing waiting on EOF of an output
+            # stream is held up by the reaper.
+            devnull = os.open(os.devnull, os.O_RDWR)
+            for fd in (0, 1, 2):
+                os.dup2(devnull, fd)
+            try:
+                open_fds = [int(name) for name in os.listdir("/dev/fd")]
+            except OSError:
+                open_fds = list(range(3, 256))
+            for fd in open_fds:
+                if fd > 2 and fd != read_fd:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+            os.chdir("/")
+
+            while os.read(read_fd, 1024):
+                pass
+
+            rmtree(path)
+        finally:
+            # Never unwind into the caller's stack in a forked child.
+            os._exit(0)
+
+    os.close(read_fd)
+    os.waitpid(pid, 0)
+    os.set_inheritable(write_fd, True)
+
+    return write_fd
 
 
 def find_extract_root() -> Path | None:
@@ -428,7 +486,13 @@ def main() -> None:
     #
     # Otherwise the new venv is only a couple of files and directories, cleaning
     # it up should be fast so it's written to a temp directory.
+    #
+    # Where the process can be replaced, the entrypoint is `exec`ed so the
+    # caller's pid is the program's own, which is what debuggers, profilers and
+    # signals expect. Windows has no real `exec` so it runs a subprocess.
+    use_exec = sys.platform != "win32"
     temp_dir: Path | None = None
+    cleanup = False
     extract_root = find_extract_root()
     if extract_root:
         target_dir = extract_root / label_to_path(label)
@@ -443,6 +507,26 @@ def main() -> None:
         )
         venv_dir = temp_dir / "venv"
         runfiles_dest = temp_dir / "runfiles"
+
+        # The temp directory is only cleaned up if the target is not running
+        # under a Bazel test. Bazel will clean up the directory for us when
+        # the test finishes.
+        # https://bazel.build/reference/test-encyclopedia#initial-conditions
+        # TEST_TMPDIR: Is defined whenever running in under `bazel test`.
+        #
+        # Users can also explicitly prevent cleanup.
+        cleanup = not (
+            "TEST_TMPDIR" in os.environ
+            or "RULES_VENV_PROCESS_WRAPPER_LEAK_VENV" in os.environ
+        )
+
+        # Nothing of this process survives an `exec` to clean up afterwards,
+        # so a reaper takes that over from here on, failures included.
+        if cleanup and use_exec:
+            # The descriptor it returns is deliberately left open so that
+            # it is inherited by the program.
+            spawn_reaper(temp_dir)
+            cleanup = False
 
     # If a runfiles collection was passed, always use it in place of any
     # pre-defined runfiles directories. A manifest given as an argument is
@@ -466,9 +550,6 @@ def main() -> None:
 
         _LOG.debug("Runfiles ready!")
 
-    # The venv dir is only cleaned up if the target is not running under
-    # a Bazel test. Bazel will clean up the directory for us when the test
-    # finishes.
     try:
         config_pth = config["pth"]
 
@@ -510,37 +591,25 @@ def main() -> None:
         main_args.append(str(args.main))
         main_args.extend(args.main_args)
 
+        if use_exec:
+            _LOG.debug("Replacing process: %s", " ".join(main_args))
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os.execv(main_args[0], main_args)
+
         _LOG.debug("Spawning subprocess: %s", " ".join(main_args))
 
         # Ignore SIGINT in the wrapper so Ctrl+C is handled entirely by the
-        # child (e.g. Jupyter's interactive shutdown prompt). On POSIX,
-        # Popen's `restore_signals` does not cover SIGINT and CPython
-        # preserves an inherited SIG_IGN instead of installing its default
-        # KeyboardInterrupt handler, so restore SIG_DFL in the child via
-        # `preexec_fn`. Windows does not inherit SIG_IGN across processes.
-        popen_kwargs = {}
-        if platform.system() != "Windows":
-            popen_kwargs["preexec_fn"] = _restore_sigint
+        # child (e.g. Jupyter's interactive shutdown prompt). Windows does
+        # not inherit SIG_IGN across processes so the child is unaffected.
         old_handler = signal.signal(signal.SIGINT, signal.SIG_IGN)
-        proc = subprocess.Popen(main_args, **popen_kwargs)
-        returncode = proc.wait()
+        with subprocess.Popen(main_args) as proc:
+            returncode = proc.wait()
         signal.signal(signal.SIGINT, old_handler)
         _LOG.debug("Process complete with exit code: %d", returncode)
         sys.exit(returncode)
     finally:
-        # An extract root is left in place for the caller to manage.
-        skip_cleanup = temp_dir is None
-
-        # https://bazel.build/reference/test-encyclopedia#initial-conditions
-        # TEST_TMPDIR: Is defined whenever running in under `bazel test`.
-        skip_cleanup = "TEST_TMPDIR" in os.environ or skip_cleanup
-
-        # Allow users to explicitly prevent cleanup
-        skip_cleanup = (
-            "RULES_VENV_PROCESS_WRAPPER_LEAK_VENV" in os.environ or skip_cleanup
-        )
-
-        if skip_cleanup or temp_dir is None:
+        if not cleanup or temp_dir is None:
             _LOG.debug("Skipping cleanup of: %s", venv_dir)
         else:
             try:
