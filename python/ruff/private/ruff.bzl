@@ -185,15 +185,13 @@ def _py_ruff_aspect_impl(target, ctx):
 
     aspect_name = "{}.ruff".format(target.label.name)
 
-    executable, runfiles = py_venv_common.create_venv_entrypoint(
+    venv = py_venv_common.create_venv_action(
         ctx = ctx,
         venv_toolchain = venv_toolchain,
         py_info = py_info,
         main = ctx.file._runner_main,
         name = aspect_name,
         runfiles = runner_dep_info.runfiles,
-        use_runfiles_in_entrypoint = False,
-        force_runfiles = True,
     )
 
     args = ctx.actions.args()
@@ -232,11 +230,11 @@ def _py_ruff_aspect_impl(target, ctx):
             mnemonic = "PyRuff{}".format(mode.capitalize()),
             toolchain = TOOLCHAIN_TYPE,
             progress_message = "PyRuff ({}) %{{label}}".format(mode.capitalize()),
-            executable = executable,
+            executable = venv.executable,
             inputs = depset([ctx.file._config], transitive = [srcs]),
-            tools = depset(transitive = [runfiles.files, toolchain.all_files]),
+            tools = depset(transitive = [venv.tools, toolchain.all_files]),
             outputs = [marker],
-            arguments = [mode_args, args],
+            arguments = venv.arguments + [mode_args, args],
             env = ctx.configuration.default_shell_env,
         )
 

@@ -22,17 +22,13 @@ def _venv_action_aspect_impl(target, ctx):
         dep_info = dep_info,
     )
 
-    aspect_name = "{}_aspect".format(target.label.name)
-
-    executable, runfiles = py_venv_common.create_venv_entrypoint(
+    venv = py_venv_common.create_venv_action(
         ctx = ctx,
         venv_toolchain = venv_toolchain,
         py_info = py_info,
         main = ctx.file._action_runner_main,
-        name = aspect_name,
+        name = "{}_aspect".format(target.label.name),
         runfiles = dep_info.runfiles,
-        use_runfiles_in_entrypoint = False,
-        force_runfiles = True,
     )
 
     args = ctx.actions.args()
@@ -40,10 +36,11 @@ def _venv_action_aspect_impl(target, ctx):
 
     ctx.actions.run(
         mnemonic = "VenvTestAction",
-        executable = executable,
-        tools = runfiles.files,
+        executable = venv.executable,
+        tools = venv.tools,
         outputs = [out],
-        arguments = [args],
+        arguments = venv.arguments + [args],
+        execution_requirements = {"supports-path-mapping": "1"},
         toolchain = None,
     )
 

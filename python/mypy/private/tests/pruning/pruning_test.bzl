@@ -28,30 +28,26 @@ def _find_action(actions, mnemonic):
             return action
     fail("Failed to find {} action".format(mnemonic))
 
-def _find_manifest_action(actions):
-    for action in actions:
-        for output in action.outputs.to_list():
-            if output.basename.endswith(".venv_runfiles.json"):
-                return action
-    fail("Failed to find the action writing the venv runfiles manifest")
-
 def _staged_basenames(action):
     """The basenames the venv is assembled from.
 
-    The manifest the venv is built from is written at analysis time, so
-    what reaches the venv is read off the content of the write. It maps
-    execpaths to rlocationpaths; only the tail of the latter is wanted.
+    The manifest the venv is built from is an argument of the action which
+    runs in it, so what reaches the venv is read off the command line. It
+    maps execpaths to rlocationpaths; only the tail of the latter is wanted.
 
     Args:
-        action (Action): The action writing the manifest.
+        action (Action): The action which runs in the venv.
 
     Returns:
         dict: The basenames staged in the venv, as a set.
     """
-    return {
-        rlocationpath.rpartition("/")[2]: None
-        for rlocationpath in json.decode(action.content).values()
-    }
+    for arg in action.argv:
+        if arg.startswith("{"):
+            return {
+                rlocationpath.rpartition("/")[2]: None
+                for rlocationpath in json.decode(arg).values()
+            }
+    fail("Failed to find the venv runfiles manifest in the arguments of {}".format(action))
 
 def _pruning_test_impl(ctx):
     env = analysistest.begin(ctx)
@@ -85,7 +81,7 @@ def _pruning_test_impl(ctx):
     # be an input of the action without reaching it, so what the action
     # analyzes is asserted there rather than on the inputs.
     if ctx.attr.stages:
-        staged = _staged_basenames(_find_manifest_action(target.actions))
+        staged = _staged_basenames(mypy_action)
         for basename in ctx.attr.stages:
             asserts.true(
                 env,

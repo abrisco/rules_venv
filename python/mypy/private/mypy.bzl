@@ -532,7 +532,7 @@ def _cache_venv(ctx, venv_toolchain, dep_info, name, runner_main):
     where the stand-ins the runner writes would never be seen.
 
     Returns:
-        Tuple[File, Runfiles]: The entrypoint and its runfiles.
+        struct: See `py_venv_common.create_venv_action`.
     """
     py_info = py_venv_common.create_py_info(
         ctx = ctx,
@@ -541,15 +541,13 @@ def _cache_venv(ctx, venv_toolchain, dep_info, name, runner_main):
         dep_info = dep_info,
     )
 
-    return py_venv_common.create_venv_entrypoint(
+    return py_venv_common.create_venv_action(
         ctx = ctx,
         venv_toolchain = venv_toolchain,
         py_info = py_info,
         main = runner_main,
         name = name,
         runfiles = dep_info.runfiles,
-        use_runfiles_in_entrypoint = False,
-        force_runfiles = True,
         use_source_deps_in_place = False,
     )
 
@@ -665,7 +663,7 @@ def _py_mypy_aspect_impl(target, ctx):
     cache = ctx.actions.declare_file("{}.mypy.cache".format(target.label.name))
     aspect_name = "{}.mypy".format(target.label.name)
 
-    executable, runfiles = _cache_venv(
+    venv = _cache_venv(
         ctx,
         plan.venv_toolchain,
         dep_info,
@@ -720,14 +718,14 @@ def _py_mypy_aspect_impl(target, ctx):
         mnemonic = mnemonic,
         toolchain = None,
         progress_message = mnemonic + " %{label}",
-        executable = executable,
+        executable = venv.executable,
         inputs = depset(
             [plan.config, plan.stdlib_cache] + plan.srcs + plan.markers,
             transitive = [deps.caches],
         ),
-        tools = runfiles.files,
+        tools = venv.tools,
         outputs = outputs,
-        arguments = [args],
+        arguments = venv.arguments + [args],
         env = _venv_env(ctx),
         resource_set = _mypy_resource_set,
     )
@@ -784,7 +782,7 @@ def _py_mypy_stdlib_cache_impl(ctx):
 
     # Every other mypy action inherits this cache, so typeshed has to be
     # named here the way they will name it.
-    executable, runfiles = _cache_venv(
+    venv = _cache_venv(
         ctx,
         venv_toolchain,
         dep_info,
@@ -805,11 +803,11 @@ def _py_mypy_stdlib_cache_impl(ctx):
         mnemonic = "PyMypyStdlibCache",
         toolchain = None,
         progress_message = "PyMypyStdlibCache %{label}",
-        executable = executable,
+        executable = venv.executable,
         inputs = depset([config]),
-        tools = runfiles.files,
+        tools = venv.tools,
         outputs = [cache],
-        arguments = [args],
+        arguments = venv.arguments + [args],
         env = _venv_env(ctx),
         resource_set = _mypy_resource_set,
     )

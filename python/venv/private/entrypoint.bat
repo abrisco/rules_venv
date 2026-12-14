@@ -24,37 +24,26 @@ exit /b 0
 @REM is handled by `:runfiles_export_envvars` from the appended runfiles library,
 @REM which also ensures both RUNFILES_DIR and RUNFILES_MANIFEST_FILE are exported
 @REM for child processes.
-if {USE_RUNFILES}==1 (
-    if not defined RUNFILES_DIR if exist "%~f0.runfiles\" set "RUNFILES_DIR=%~f0.runfiles"
+if not defined RUNFILES_DIR if exist "%~f0.runfiles\" set "RUNFILES_DIR=%~f0.runfiles"
 
-    call :runfiles_export_envvars
-    if errorlevel 1 (
-        echo>&2 ERROR: cannot find runfiles
-        exit /b 1
-    )
+call :runfiles_export_envvars
+if errorlevel 1 (
+    echo>&2 ERROR: cannot find runfiles
+    exit /b 1
+)
 
-    call :rlocation "{PY_RUNTIME}" PY_RUNTIME
-    if errorlevel 1 exit /b 1
-    call :rlocation "{VENV_PROCESS_WRAPPER}" VENV_PROCESS_WRAPPER
-    if errorlevel 1 exit /b 1
-    call :rlocation "{VENV_CONFIG}" VENV_CONFIG
-    if errorlevel 1 exit /b 1
-    call :rlocation "{MAIN}" MAIN
-    if errorlevel 1 exit /b 1
+call :rlocation "{PY_RUNTIME}" PY_RUNTIME
+if errorlevel 1 exit /b 1
+call :rlocation "{VENV_PROCESS_WRAPPER}" VENV_PROCESS_WRAPPER
+if errorlevel 1 exit /b 1
+call :rlocation "{VENV_CONFIG}" VENV_CONFIG
+if errorlevel 1 exit /b 1
+call :rlocation "{MAIN}" MAIN
+if errorlevel 1 exit /b 1
 
-    if "{VENV_RUNFILES_COLLECTION}" NEQ "" (
-        call :rlocation "{VENV_RUNFILES_COLLECTION}" RULES_VENV_RUNFILES_COLLECTION
-        if errorlevel 1 exit /b 1
-    )
-) else (
-    call :slocation "{PY_RUNTIME}" PY_RUNTIME
-    call :slocation "{VENV_PROCESS_WRAPPER}" VENV_PROCESS_WRAPPER
-    call :slocation "{VENV_CONFIG}" VENV_CONFIG
-    call :slocation "{MAIN}" MAIN
-
-    if "{VENV_RUNFILES_COLLECTION}" NEQ "" (
-        call :slocation "{VENV_RUNFILES_COLLECTION}" RULES_VENV_RUNFILES_COLLECTION
-    )
+if "{VENV_RUNFILES_COLLECTION}" NEQ "" (
+    call :rlocation "{VENV_RUNFILES_COLLECTION}" RULES_VENV_RUNFILES_COLLECTION
+    if errorlevel 1 exit /b 1
 )
 
 "%PY_RUNTIME%" ^

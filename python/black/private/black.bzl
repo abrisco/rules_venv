@@ -133,15 +133,13 @@ def _py_black_aspect_impl(target, ctx):
     marker = ctx.actions.declare_file("{}.black.ok".format(target.label.name))
     aspect_name = "{}.black".format(target.label.name)
 
-    executable, runfiles = py_venv_common.create_venv_entrypoint(
+    venv = py_venv_common.create_venv_action(
         ctx = ctx,
         venv_toolchain = venv_toolchain,
         py_info = py_info,
         main = ctx.file._runner_main,
         name = aspect_name,
         runfiles = dep_info.runfiles,
-        use_runfiles_in_entrypoint = False,
-        force_runfiles = True,
     )
 
     args = ctx.actions.args()
@@ -152,11 +150,11 @@ def _py_black_aspect_impl(target, ctx):
     ctx.actions.run(
         mnemonic = "PyBlack",
         progress_message = "PyBlack %{label}",
-        executable = executable,
+        executable = venv.executable,
         inputs = depset([ctx.file._config], transitive = [srcs]),
-        tools = runfiles.files,
+        tools = venv.tools,
         outputs = [marker],
-        arguments = [args],
+        arguments = venv.arguments + [args],
         toolchain = None,
     )
 

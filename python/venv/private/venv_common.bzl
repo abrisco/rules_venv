@@ -140,9 +140,6 @@ def _rlocationpath(file, workspace_name):
 
     return "{}/{}".format(workspace_name, file.short_path)
 
-def _path(file, _workspace_name):
-    return file.path
-
 def create_python_startup_args(*, ctx, version_info):
     """Construct an Args object for running python scripts.
 
@@ -181,6 +178,54 @@ def zip_resource_set(_os_name, inputs):
         # some are simple python files. Note that the value is in MB.
         "memory": 0.055 * inputs,
     }
+
+def _create_runfiles_manifest_args(*, ctx, runfiles, exclude_files = depset(), static_repos = None):
+    """Create `Args` which render to a json manifest of runfiles.
+
+    The manifest is a map of the path of each file to its path within runfiles.
+
+    Paths are read from `File.path` in a `map_each` callback. When the `Args`
+    are used as a params file of an action which supports path mapping, the
+    paths in the manifest are therefore the ones that action is able to see.
+
+    Args:
+        ctx (ctx): The rule's context object.
+        runfiles (Runfiles): The runfiles to list.
+        exclude_files (depset): Files to leave out despite them appearing in `runfiles`.
+        static_repos (list, optional): Names of repos whose files should be left out.
+
+    Returns:
+        Args: Arguments in the `multiline` format which render to the manifest.
+    """
+    static_repo_set = {repo: None for repo in (static_repos or [])}
+    exclude_files_set = {file: None for file in exclude_files.to_list()}
+    workspace_name = ctx.workspace_name
+
+    def _manifest_entry_map(file):
+        if file in exclude_files_set:
+            return None
+        if static_repo_set:
+            repo = file.owner.workspace_name if file.owner.workspace_name else workspace_name
+            if repo in static_repo_set:
+                return None
+        return "    {}: {}".format(
+            json.encode(file.path),
+            json.encode(_rlocationpath(file, workspace_name)),
+        )
+
+    manifest = ctx.actions.args()
+    manifest.set_param_file_format("multiline")
+    manifest.add_joined(
+        runfiles.files,
+        join_with = ",\n",
+        format_joined = "{\n%s\n}",
+        map_each = _manifest_entry_map,
+        allow_closure = True,
+        expand_directories = False,
+        omit_if_empty = False,
+    )
+
+    return manifest
 
 def _create_runfiles_collection(*, ctx, venv_toolchain, py_toolchain, runfiles, exclude_files = depset(), name = None, use_zip = False, static_repos = None):
     """Generate a runfiles directory
@@ -260,28 +305,14 @@ def _create_runfiles_collection(*, ctx, venv_toolchain, py_toolchain, runfiles, 
     if not use_zip:
         # A manifest is only a reformatting of data known at analysis time, so
         # it's written directly instead of spawning an interpreter for it.
-        def _manifest_entry_map(file):
-            if _is_excluded(file):
-                return None
-            return "    {}: {}".format(
-                json.encode(file.path),
-                json.encode(_rlocationpath(file, workspace_name)),
-            )
-
-        manifest = ctx.actions.args()
-        manifest.set_param_file_format("multiline")
-        manifest.add_joined(
-            runfiles.files,
-            join_with = ",\n",
-            format_joined = "{\n%s\n}",
-            map_each = _manifest_entry_map,
-            allow_closure = True,
-            expand_directories = False,
-            omit_if_empty = False,
-        )
         ctx.actions.write(
             output = output,
-            content = manifest,
+            content = _create_runfiles_manifest_args(
+                ctx = ctx,
+                runfiles = runfiles,
+                exclude_files = exclude_files,
+                static_repos = static_repos,
+            ),
         )
 
         return output, output_runfiles
@@ -337,10 +368,12 @@ def _create_venv_entrypoint(
         runfiles,
         py_toolchain = None,
         name = None,
-        use_runfiles_in_entrypoint = True,
-        force_runfiles = False,
         use_source_deps_in_place = None):
     """Create an executable which constructs a python venv and subprocesses a given entrypoint.
+
+    The executable locates everything it needs in runfiles so is for use as the
+    executable of a target (e.g. `bazel run` and `bazel test`). To run a venv in an action see
+    [`py_venv_common.create_venv_action`](#py_venv_commoncreate_venv_action).
 
     Args:
         ctx (ctx): The rule's context object.
@@ -351,10 +384,6 @@ def _create_venv_entrypoint(
         py_toolchain (ToolchainInfo, optional): A `py_toolchain` toolchain. If one is not
             provided one will be acquired via `py_venv_toolchain`.
         name (str, optional): An alternate name to use in the output instead of `ctx.label.name`.
-        use_runfiles_in_entrypoint (bool, optional): If true, an entrypoint will be created that
-            relies on runfiles.
-        force_runfiles (bool, optional): If True, a rendered runfiles directory will be used over
-            builtin runfiles where `RUNFILES_DIR` would be provided.
         use_source_deps_in_place (bool, optional): Overrides
             `--@rules_venv//python/venv/settings:experimental_windows_use_source_deps_in_place`
             for this venv. The default of `None` follows the setting. `False` renders every
@@ -371,25 +400,111 @@ def _create_venv_entrypoint(
 
     workspace_name = ctx.workspace_name
 
-    if use_runfiles_in_entrypoint:
-        path_fn = _rlocationpath
-    else:
-        path_fn = _path
-
     py_runtime = py_toolchain.py3_runtime
     interpreter = None
     if py_runtime.interpreter:
-        interpreter = path_fn(py_runtime.interpreter, workspace_name)
+        interpreter = _rlocationpath(py_runtime.interpreter, workspace_name)
     else:
         interpreter = py_runtime.interpreter_path
 
     if not interpreter:
         fail("Unable to locate interpreter from py_toolchain: {}".format(py_toolchain))
 
-    if name == None:
-        name = ctx.label.name
+    venv = _create_venv_inputs(
+        ctx = ctx,
+        venv_toolchain = venv_toolchain,
+        py_toolchain = py_toolchain,
+        py_info = py_info,
+        runfiles = runfiles,
+        name = name,
+        use_source_deps_in_place = use_source_deps_in_place,
+        render_runfiles = not venv_toolchain.runfiles_enabled,
+    )
+    name = venv.name
+
     is_windows = venv_toolchain.entrypoint.basename.endswith(".bat")
     entrypoint = ctx.actions.declare_file("{}.{}".format(name, "bat" if is_windows else "sh"))
+
+    venv_runfiles = venv.collection_runfiles
+
+    runfiles_path = ""
+    if not venv_toolchain.runfiles_enabled:
+        # The collection is rendered at build time, so the action runs with the
+        # execution platform's interpreter rather than the one the venv is for.
+        runfiles_collection, associated_runfiles = _create_runfiles_collection(
+            ctx = ctx,
+            venv_toolchain = venv_toolchain,
+            py_toolchain = venv_toolchain.py_toolchain_exec,
+            runfiles = venv.collection_runfiles,
+            exclude_files = venv.interpreter_runfiles.files,
+            name = name,
+            use_zip = False,
+            static_repos = venv.static_repos,
+        )
+        runfiles_path = _rlocationpath(runfiles_collection, workspace_name)
+
+        # Potentially update venv runfiles.
+        venv_runfiles = associated_runfiles.merge(ctx.runfiles(transitive_files = depset([runfiles_collection])))
+
+    ctx.actions.expand_template(
+        output = entrypoint,
+        template = venv_toolchain.entrypoint,
+        substitutions = {
+            "{MAIN}": _rlocationpath(main, workspace_name),
+            "{PY_RUNTIME}": interpreter,
+            "{VENV_CONFIG}": _rlocationpath(venv.config, workspace_name),
+            "{VENV_PROCESS_WRAPPER}": _rlocationpath(venv_toolchain.process_wrapper, workspace_name),
+            "{VENV_RUNFILES_COLLECTION}": runfiles_path,
+        },
+        is_executable = True,
+    )
+
+    venv_runfiles = venv.interpreter_runfiles.merge(
+        venv_runfiles.merge(
+            ctx.runfiles(files = [
+                main,
+            ]),
+        ),
+    )
+
+    return entrypoint, venv_runfiles
+
+def _create_venv_inputs(
+        *,
+        ctx,
+        venv_toolchain,
+        py_toolchain,
+        py_info,
+        runfiles,
+        name,
+        use_source_deps_in_place,
+        render_runfiles):
+    """Write the venv config and gather the files a venv is built from.
+
+    Args:
+        ctx (ctx): The rule's context object.
+        venv_toolchain (ToolchainInfo): A `py_venv_toolchain` toolchain.
+        py_toolchain (ToolchainInfo): A `py_toolchain` toolchain.
+        py_info (PyInfo): The `PyInfo` provider for the current target.
+        runfiles (Runfiles): Runfiles associated with the entrypoint.
+        name (str): An alternate name to use in the output instead of `ctx.label.name`.
+        use_source_deps_in_place (bool): See `_create_venv_entrypoint`.
+        render_runfiles (bool): Whether the venv renders its own runfiles
+            instead of using a runfiles directory from Bazel.
+
+    Returns:
+        struct: A struct with the following fields:
+            - name (str): The name outputs are declared with.
+            - config (File): The venv config.
+            - collection_runfiles (Runfiles): The files the venv is built from.
+            - interpreter_runfiles (Runfiles): The files needed to start the venv.
+            - static_repos (list[str]|None): Repos to reference in place.
+    """
+    workspace_name = ctx.workspace_name
+    py_runtime = py_toolchain.py3_runtime
+
+    if name == None:
+        name = ctx.label.name
 
     if use_source_deps_in_place == None:
         use_source_deps_in_place = venv_toolchain._experimental_windows_use_source_deps_in_place
@@ -399,8 +514,7 @@ def _create_venv_entrypoint(
     ])).merge(runfiles)
 
     static_repos = None
-    runfiles_path = ""
-    if force_runfiles or not venv_toolchain.runfiles_enabled:
+    if render_runfiles:
         if use_source_deps_in_place:
             repos_with_generated = {}
             all_repos = {}
@@ -454,49 +568,123 @@ def _create_venv_entrypoint(
         py_runtime.files,
     ]))
 
-    venv_runfiles = collection_runfiles
-
-    if force_runfiles or not venv_toolchain.runfiles_enabled:
-        # The collection is rendered at build time, so the action runs with the
-        # execution platform's interpreter rather than the one the venv is for.
-        runfiles_collection, associated_runfiles = _create_runfiles_collection(
-            ctx = ctx,
-            venv_toolchain = venv_toolchain,
-            py_toolchain = venv_toolchain.py_toolchain_exec,
-            runfiles = collection_runfiles,
-            exclude_files = interpreter_runfiles.files,
-            name = name,
-            use_zip = False,
-            static_repos = static_repos,
-        )
-        runfiles_path = path_fn(runfiles_collection, workspace_name)
-
-        # Potentially update venv runfiles.
-        venv_runfiles = associated_runfiles.merge(ctx.runfiles(transitive_files = depset([runfiles_collection])))
-
-    ctx.actions.expand_template(
-        output = entrypoint,
-        template = venv_toolchain.entrypoint,
-        substitutions = {
-            "{MAIN}": path_fn(main, workspace_name),
-            "{PY_RUNTIME}": interpreter,
-            "{USE_RUNFILES}": "1" if use_runfiles_in_entrypoint else "0",
-            "{VENV_CONFIG}": path_fn(venv_config, workspace_name),
-            "{VENV_PROCESS_WRAPPER}": path_fn(venv_toolchain.process_wrapper, workspace_name),
-            "{VENV_RUNFILES_COLLECTION}": runfiles_path,
-        },
-        is_executable = True,
+    return struct(
+        name = name,
+        config = venv_config,
+        collection_runfiles = collection_runfiles,
+        interpreter_runfiles = interpreter_runfiles,
+        static_repos = static_repos,
     )
 
-    venv_runfiles = interpreter_runfiles.merge(
-        venv_runfiles.merge(
-            ctx.runfiles(files = [
-                main,
-            ]),
-        ),
+def _create_venv_action(
+        *,
+        ctx,
+        venv_toolchain,
+        py_info,
+        main,
+        runfiles,
+        py_toolchain = None,
+        name = None,
+        use_source_deps_in_place = None):
+    """Create what's needed to run a given entrypoint in a python venv within an action.
+
+    Actions have no runfiles directory so the venv renders its own from the files
+    it's given. The action runs the interpreter directly and no paths are written
+    into any file it reads. The paths of the venv config, the entrypoint and every
+    runfile are instead passed as arguments, which Bazel is able to rewrite when path
+    mapping is enabled (`--experimental_output_paths=strip`).
+
+    The returned `arguments` must be the first arguments of the action:
+
+    ```python
+    venv = py_venv_common.create_venv_action(
+        ctx = ctx,
+        venv_toolchain = venv_toolchain,
+        py_info = py_info,
+        main = main,
+        runfiles = dep_info.runfiles,
     )
 
-    return entrypoint, venv_runfiles
+    args = ctx.actions.args()
+    args.add("--output", output)
+
+    ctx.actions.run(
+        executable = venv.executable,
+        arguments = venv.arguments + [args],
+        tools = venv.tools,
+        outputs = [output],
+        execution_requirements = {"supports-path-mapping": "1"},
+        toolchain = None,
+    )
+    ```
+
+    Note that `supports-path-mapping` additionally requires every other path the action
+    is given to be passed in a way Bazel can rewrite: as a `File` added to `Args` or read
+    from `File.path` within a `map_each` callback.
+
+    Args:
+        ctx (ctx): The rule's context object.
+        venv_toolchain (ToolchainInfo): A `py_venv_toolchain` toolchain.
+        py_info (PyInfo): The `PyInfo` provider for the current target.
+        main (File): The main python entrypoint.
+        runfiles (Runfiles): Runfiles associated with the entrypoint.
+        py_toolchain (ToolchainInfo, optional): A `py_toolchain` toolchain. If one is not
+            provided one will be acquired via `py_venv_toolchain`.
+        name (str, optional): An alternate name to use in the output instead of `ctx.label.name`.
+        use_source_deps_in_place (bool, optional): See
+            [`py_venv_common.create_venv_entrypoint`](#py_venv_commoncreate_venv_entrypoint).
+
+    Returns:
+        struct: A struct with the following fields:
+            - executable (File|str): The interpreter to run the action with.
+            - arguments (list[Args]): Arguments which must come before any others.
+            - tools (depset[File]): Everything the venv needs to run.
+    """
+    if py_toolchain == None:
+        py_toolchain = venv_toolchain.py_toolchain
+
+    venv = _create_venv_inputs(
+        ctx = ctx,
+        venv_toolchain = venv_toolchain,
+        py_toolchain = py_toolchain,
+        py_info = py_info,
+        runfiles = runfiles,
+        name = name,
+        use_source_deps_in_place = use_source_deps_in_place,
+        render_runfiles = True,
+    )
+
+    py_runtime = py_toolchain.py3_runtime
+    executable = py_runtime.interpreter if py_runtime.interpreter else py_runtime.interpreter_path
+    if not executable:
+        fail("Unable to locate interpreter from py_toolchain: {}".format(py_toolchain))
+
+    wrapper_args = ctx.actions.args()
+    wrapper_args.add(venv_toolchain.process_wrapper)
+
+    # The runfiles manifest is a params file of the action which uses it,
+    # and not the output of some other action, so its paths are rewritten
+    # along with the rest of the command line.
+    manifest_args = _create_runfiles_manifest_args(
+        ctx = ctx,
+        runfiles = venv.collection_runfiles,
+        exclude_files = venv.interpreter_runfiles.files,
+        static_repos = venv.static_repos,
+    )
+    manifest_args.use_param_file("--runfiles_manifest=%s", use_always = True)
+
+    main_args = ctx.actions.args()
+    main_args.add(venv.config)
+    main_args.add(main)
+
+    return struct(
+        executable = executable,
+        arguments = [wrapper_args, manifest_args, main_args],
+        tools = depset([main], transitive = [
+            venv.interpreter_runfiles.files,
+            venv.collection_runfiles.files,
+        ]),
+    )
 
 def _create_py_executable_info(
         *,
@@ -601,6 +789,7 @@ py_venv_common = struct(
     create_py_info = _create_py_info,
     create_py_executable_info = _create_py_executable_info,
     create_runfiles_collection = _create_runfiles_collection,
+    create_venv_action = _create_venv_action,
     create_venv_attrs = _create_venv_attrs,
     create_venv_config_info = create_venv_config_info,
     create_venv_entrypoint = _create_venv_entrypoint,
