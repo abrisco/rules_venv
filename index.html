@@ -177,6 +177,12 @@ more expensive than systems which support runfiles.</p>
 <h2 id="setup"><a class="header" href="#setup">Setup</a></h2>
 <pre><code class="language-python">bazel_dep(name = "rules_venv", version = "{version}")
 </code></pre>
+<h2 id="launching"><a class="header" href="#launching">Launching</a></h2>
+<p>On Unix a <code>py_binary</code> or <code>py_test</code> replaces its launcher with the program (<code>exec</code>), so the pid that was started
+is the program itself. Tools given to <code>--run_under</code>, attaching a debugger or profiler by pid, and signals all act
+on the program directly. The temporary venv is deleted by a small detached process once the program is gone,
+which also covers a program that is killed. The deletion can trail the program's exit by a moment.</p>
+<p>Windows has no <code>exec</code>, so the program runs as a subprocess of the launcher which deletes the venv when it exits.</p>
 <h2 id="environment-variables"><a class="header" href="#environment-variables">Environment variables</a></h2>
 <h3 id="rules_venv_extract_root"><a class="header" href="#rules_venv_extract_root"><code>RULES_VENV_EXTRACT_ROOT</code></a></h3>
 <p>By default each launch of a <code>py_binary</code> or <code>py_test</code> builds its venv in a temporary directory that is
