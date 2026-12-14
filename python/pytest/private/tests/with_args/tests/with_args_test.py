@@ -7,7 +7,7 @@ from python.pytest.private.tests.with_args import lib, lib_testonly
 
 def test_divide() -> None:
     """Test division"""
-    assert lib_testonly
+    assert lib_testonly  # ty: ignore[redundant-condition]
     assert lib.divide(10, 2) == 5
 
 

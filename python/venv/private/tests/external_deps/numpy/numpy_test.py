@@ -22,9 +22,9 @@ class NumpyTests(unittest.TestCase):
     # pylint: disable=missing-function-docstring
 
     def test_empty(self) -> None:
-        x = numpy.matlib.empty((2,))
+        x = numpy.matlib.empty((2,))  # ty: ignore[invalid-argument-type]
         np_assert(isinstance(x, np.matrix))
-        np_assert(x.shape, (1, 2))
+        np_assert(x.shape == (1, 2))
 
     def test_ones(self) -> None:
         assert_array_equal(

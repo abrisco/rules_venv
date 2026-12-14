@@ -241,10 +241,10 @@ twine==7.0.0 \
     --hash=sha256:b854164df26db268af05f49aa5c0344b10e27a494343ff05b1e0bad3b135f5a7
     # via _main/python/3rdparty/requirements.in
     # https://files.pythonhosted.org/packages/96/08/ddcdc06225eaad6de0e48e1002b06d919dbde20582d0662c7af51308e5d6/twine-7.0.0-py3-none-any.whl#sha256=b854164df26db268af05f49aa5c0344b10e27a494343ff05b1e0bad3b135f5a7
-ty==0.0.91 \
-    --hash=sha256:5ac9eaf938e7fba4dd6c3358f852e6eb3127aa7bde0a76d9807c41f60ad73a29
-    # via _main/python/3rdparty/requirements.in
-    # https://files.pythonhosted.org/packages/fc/63/27c8051a72328ee81f47dace5e2c63e7db43bcae935db25a9dbd4d0e59b2/ty-0.0.91-py3-none-win_amd64.whl#sha256=5ac9eaf938e7fba4dd6c3358f852e6eb3127aa7bde0a76d9807c41f60ad73a29
+ty==1.4.0 \
+    --hash=sha256:9b76220237baf5e2b34034488838e41be98a8d4adce0471307aa891a9105fc57
+    # via _main/python/3rdparty/requirements.in (>=1.0.0)
+    # https://files.pythonhosted.org/packages/b9/a6/9d8b3fd5e527deea38899a7bb829572cabe7913adc2e862191ce8a34706c/ty-1.4.0-py3-none-win_amd64.whl#sha256=9b76220237baf5e2b34034488838e41be98a8d4adce0471307aa891a9105fc57
 typing_extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8
     # via mypy (>=4.6.0)
