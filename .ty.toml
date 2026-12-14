@@ -1,0 +1,23 @@
+# https://docs.astral.sh/ty/configuration/
+
+[rules]
+# Blanket `type: ignore` comments here are written for mypy, which needs some
+# that ty does not.
+unused-type-ignore-comment = "ignore"
+
+# Extension modules have no stubs and the mypy fixtures name modules that are
+# absent or never imported on purpose. Their `type: ignore[<code>]` comments
+# use mypy codes that ty does not map to its own rules.
+[[overrides]]
+include = [
+    "python/isort/private/tests/native_module/**",
+    "python/module_extension/private/tests/**",
+    "python/mypy/private/tests/imports/vendored_consumer/**",
+    "python/mypy/private/tests/optional_import/**",
+    "python/ruff/private/tests/isort/**",
+]
+
+[overrides.rules]
+import-not-found = "ignore"
+missing-module-member = "ignore"
+possibly-missing-submodule = "ignore"

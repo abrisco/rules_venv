@@ -85,9 +85,9 @@ def stop_absolutizing() -> None:
 
     # `os.path` is an alias for the platform module (posixpath/ntpath), so
     # this covers both names.
-    os.path.abspath = abspath  # type: ignore[assignment]
-    os.path.relpath = relpath  # type: ignore[assignment]
-    os.path.commonpath = commonpath  # type: ignore[assignment]
+    os.path.abspath = abspath  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+    os.path.relpath = relpath  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
+    os.path.commonpath = commonpath  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
 
 def relativize_sys_path(cwd: Path) -> None:

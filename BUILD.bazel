@@ -12,6 +12,7 @@ exports_files(
         ".mypy.ini",
         ".pylintrc.toml",
         ".ruff.toml",
+        ".ty.toml",
     ],
     visibility = ["//visibility:private"],
 )

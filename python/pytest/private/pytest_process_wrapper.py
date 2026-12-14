@@ -321,7 +321,7 @@ def patch_realpaths() -> None:
         return
     coverage.files.abs_file = abs_file  # type: ignore
     coverage.control.abs_file = abs_file  # type: ignore
-    coverage.files.set_relative_directory()
+    coverage.files.set_relative_directory()  # ty: ignore[missing-attribute]
 
 
 def dump_coverage(
@@ -348,7 +348,8 @@ def dump_coverage(
         cov_args.extend(["--rcfile", str(coverage_config)])
 
     # Convert to LCOV and place where Bazel requests.
-    coverage_main(["lcov", "-o", str(coverage_output_file)] + cov_args)
+    lcov_args = ["lcov", "-o", str(coverage_output_file)] + cov_args
+    coverage_main(lcov_args)  # ty: ignore[not-callable]
 
     # Resolve the sandboxed files to absolute paths on the host's file system
     real_path_cov_srcs = {src.resolve(): path for src, path in coverage_sources.items()}

@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import tomllib
 from collections.abc import Sequence
@@ -48,6 +49,22 @@ def _maybe_runfile(arg: str) -> Path:
     return _rlocation(runfiles, arg)
 
 
+def _stdlib_paths() -> set[str]:
+    """Locate the standard library directories of the running interpreter.
+
+    These must stay out of ``environment.extra-paths``. ty searches extra
+    paths before its vendored typeshed, so the stdlib sources would shadow
+    the stubs and modules like ``typing`` would be inferred from their
+    runtime implementation.
+    """
+    candidates = [
+        sysconfig.get_path("stdlib"),
+        sysconfig.get_path("platstdlib"),
+        sysconfig.get_config_var("DESTSHARED"),
+    ]
+    return {os.path.realpath(path) for path in candidates if path}
+
+
 def _extra_search_paths() -> list[str]:
     """Extract module resolution paths from ``sys.path`` for ty.
 
@@ -58,12 +75,15 @@ def _extra_search_paths() -> list[str]:
     resolve first-party imports (including those remapped via Bazel
     ``imports``) and third-party dependencies.
     """
+    stdlib = _stdlib_paths()
     paths: list[str] = []
     seen: set[str] = set()
     for entry in sys.path:
         if not entry or entry in seen:
             continue
         if not os.path.isdir(entry):
+            continue
+        if os.path.realpath(entry) in stdlib:
             continue
         seen.add(entry)
         paths.append(entry)
@@ -141,6 +161,12 @@ def _generate_config(
             all_paths.append(entry)
 
     env["extra-paths"] = all_paths
+
+    # Without a venv to inspect ty assumes the newest Python it supports.
+    if "python" not in env:
+        env.setdefault(
+            "python-version", f"{sys.version_info.major}.{sys.version_info.minor}"
+        )
 
     stripped = _strip_toml_section(raw, "environment")
 

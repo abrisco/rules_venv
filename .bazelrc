@@ -65,8 +65,8 @@ build --//python/ruff:mode=check,format
 
 # Enable ty for all targets in the workspace
 build:ty --aspects=//python/ty:py_ty_aspect.bzl%py_ty_aspect
-# Ty is in beta so it fails many valid cases.
-# build:ty --output_groups=+py_ty_checks
+build:ty --output_groups=+py_ty_checks
+build --//python/ty:config=//:.ty.toml
 
 # Define a config that enables all linter aspects.
 build:strict --config=black
