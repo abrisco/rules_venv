@@ -135,15 +135,13 @@ def _py_isort_aspect_impl(target, ctx):
     marker = ctx.actions.declare_file("{}.isort.ok".format(target.label.name))
     aspect_name = "{}.isort".format(target.label.name)
 
-    executable, runfiles = py_venv_common.create_venv_entrypoint(
+    venv = py_venv_common.create_venv_action(
         ctx = ctx,
         venv_toolchain = venv_toolchain,
         py_info = py_info,
         main = ctx.file._runner_main,
         name = aspect_name,
         runfiles = dep_info.runfiles,
-        use_runfiles_in_entrypoint = False,
-        force_runfiles = True,
     )
 
     args = ctx.actions.args()
@@ -158,11 +156,11 @@ def _py_isort_aspect_impl(target, ctx):
     ctx.actions.run(
         mnemonic = "PyIsort",
         progress_message = "PyIsort %{label}",
-        executable = executable,
+        executable = venv.executable,
         inputs = depset([ctx.file._config] + srcs),
-        tools = runfiles.files,
+        tools = venv.tools,
         outputs = [marker],
-        arguments = [args],
+        arguments = venv.arguments + [args],
         toolchain = None,
         env = ctx.configuration.default_shell_env,
     )

@@ -479,7 +479,7 @@ def _working_dir() -> Path:
     if not runfiles_dir:
         raise RuntimeError(
             "A cache-producing mypy action has no runfiles tree. The venv "
-            "must be built with `force_runfiles = True` so that paths "
+            "must be built with `create_venv_action` so that paths "
             "recorded in the cache mean the same thing on every machine."
         )
 

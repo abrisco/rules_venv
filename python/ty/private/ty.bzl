@@ -130,15 +130,13 @@ def _py_ty_aspect_impl(target, ctx):
     marker = ctx.actions.declare_file("{}.ty.ok".format(target.label.name))
     aspect_name = "{}.ty".format(target.label.name)
 
-    executable, runfiles = py_venv_common.create_venv_entrypoint(
+    venv = py_venv_common.create_venv_action(
         ctx = ctx,
         venv_toolchain = venv_toolchain,
         py_info = py_info,
         main = ctx.file._runner_main,
         name = aspect_name,
         runfiles = dep_info.runfiles,
-        use_runfiles_in_entrypoint = False,
-        force_runfiles = True,
     )
 
     args = ctx.actions.args()
@@ -154,11 +152,11 @@ def _py_ty_aspect_impl(target, ctx):
         mnemonic = "PyTy",
         toolchain = TOOLCHAIN_TYPE,
         progress_message = "PyTy %{label}",
-        executable = executable,
+        executable = venv.executable,
         inputs = depset([ctx.file._config], transitive = [srcs]),
-        tools = depset(transitive = [runfiles.files, toolchain.all_files]),
+        tools = depset(transitive = [venv.tools, toolchain.all_files]),
         outputs = [marker],
-        arguments = [args],
+        arguments = venv.arguments + [args],
         env = ctx.configuration.default_shell_env,
     )
 

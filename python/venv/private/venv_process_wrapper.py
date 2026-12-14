@@ -24,6 +24,9 @@ from typing import NamedTuple
 
 _LOG = logging.getLogger(__name__)
 
+_RUNFILES_MANIFEST_FLAG = "--runfiles_manifest="
+"""An optional first argument naming a manifest of runfiles to render."""
+
 _EXTRACT_ROOT_VARS = ("RULES_VENV_EXTRACT_ROOT", "RULES_PYTHON_EXTRACT_ROOT")
 """Environment variables naming a persistent root for venvs, in priority order."""
 
@@ -43,14 +46,26 @@ class ParsedArgs(NamedTuple):
     main_args: Sequence[str]
     """Arguments to pass to `main`."""
 
+    runfiles_manifest: Path | None
+    """A json map of file paths to rlocationpaths to render runfiles from."""
+
 
 def parse_args() -> ParsedArgs:
     """Parse command line arguments."""
 
+    # Actions have no runfiles directory and run this script directly. The
+    # files to render one from are named by a manifest which is given ahead
+    # of everything else, where it cannot be mistaken for an argument of `main`.
+    argv = sys.argv[1:]
+    runfiles_manifest = None
+    if argv and argv[0].startswith(_RUNFILES_MANIFEST_FLAG):
+        runfiles_manifest = Path(argv.pop(0)[len(_RUNFILES_MANIFEST_FLAG) :])
+
     return ParsedArgs(
-        venv_config=Path(sys.argv[1]),
-        main=Path(sys.argv[2]),
-        main_args=sys.argv[3:],
+        venv_config=Path(argv[0]),
+        main=Path(argv[1]),
+        main_args=argv[2:],
+        runfiles_manifest=runfiles_manifest,
     )
 
 
@@ -360,14 +375,20 @@ def prepare_dir(
     return stamp
 
 
+def render_runfiles_manifest(manifest: Path, output_dir: Path) -> dict[str, str]:
+    """Render the runfiles named by a json manifest into `output_dir`."""
+    _LOG.debug("Linking runfiles collection to: %s", output_dir)
+    install_files(manifest=manifest, output_dir=output_dir)
+    return {}
+
+
 def render_runfiles(collection: Path, output_dir: Path) -> dict[str, str]:
     """Render a runfiles collection into `output_dir`."""
     if collection.suffix == ".zip":
         _LOG.debug("Extracting runfiles collection to: %s", output_dir)
         extract_zip(zip_file=collection, output_dir=output_dir)
     elif collection.suffix == ".json":
-        _LOG.debug("Linking runfiles collection to: %s", output_dir)
-        install_files(manifest=collection, output_dir=output_dir)
+        return render_runfiles_manifest(collection, output_dir)
     else:
         raise OSError(
             f"Unexpected `RULES_VENV_RUNFILES_COLLECTION` value: {collection}"
@@ -424,14 +445,22 @@ def main() -> None:
         runfiles_dest = temp_dir / "runfiles"
 
     # If a runfiles collection was passed, always use it in place of any
-    # pre-defined runfiles directories.
-    if "RULES_VENV_RUNFILES_COLLECTION" in os.environ:
+    # pre-defined runfiles directories. A manifest given as an argument is
+    # for this process alone and wins over one inherited from the environment.
+    collection: Path | None = None
+    render = render_runfiles
+    if args.runfiles_manifest:
+        collection = args.runfiles_manifest
+        render = render_runfiles_manifest
+    elif "RULES_VENV_RUNFILES_COLLECTION" in os.environ:
         collection = Path(os.environ["RULES_VENV_RUNFILES_COLLECTION"])
+
+    if collection:
         stat = collection.stat()
         prepare_dir(
             dest=runfiles_dest,
             key=digest([str(collection), str(stat.st_size), str(stat.st_mtime_ns)]),
-            build=functools.partial(render_runfiles, collection),
+            build=functools.partial(render, collection),
         )
         os.environ["RULES_VENV_RUNFILES_DIR"] = str(runfiles_dest)
 
