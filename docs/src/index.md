@@ -25,6 +25,15 @@ suffers from a few issues which this repo aims to solve:
 bazel_dep(name = "rules_venv", version = "{version}")
 ```
 
+## Launching
+
+On Unix a `py_binary` or `py_test` replaces its launcher with the program (`exec`), so the pid that was started
+is the program itself. Tools given to `--run_under`, attaching a debugger or profiler by pid, and signals all act
+on the program directly. The temporary venv is deleted by a small detached process once the program is gone,
+which also covers a program that is killed. The deletion can trail the program's exit by a moment.
+
+Windows has no `exec`, so the program runs as a subprocess of the launcher which deletes the venv when it exits.
+
 ## Environment variables
 
 ### `RULES_VENV_EXTRACT_ROOT`

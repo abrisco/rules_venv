@@ -1,0 +1,14 @@
+load("//python/venv:defs.bzl", "py_binary", "py_test")
+
+py_binary(
+    name = "hold",
+    srcs = ["hold.py"],
+)
+
+py_test(
+    name = "cleanup_test",
+    srcs = ["cleanup_test.py"],
+    data = [":hold"],
+    env = {"HOLD_RLOCATIONPATH": "$(rlocationpath :hold)"},
+    deps = ["//python/runfiles"],
+)
