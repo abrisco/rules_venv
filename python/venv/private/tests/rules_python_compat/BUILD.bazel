@@ -1,0 +1,113 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//python/venv:defs.bzl", "py_binary", "py_library", "py_test")
+load(":pyi_files_test.bzl", "pyi_files_test")
+
+# Targets here are written the way they would be for `rules_python` to show
+# that only the `load` statement has to change.
+
+cc_library(
+    name = "native",
+    hdrs = ["native.h"],
+)
+
+py_library(
+    name = "types",
+    srcs = ["types.py"],
+    pyi_srcs = ["types.pyi"],
+)
+
+py_library(
+    name = "library",
+    srcs = ["library.py"],
+    distribs = [],
+    experimental_venvs_site_packages = None,
+    namespace_package_files = [],
+    precompile = "disabled",
+    precompile_invalidation_mode = "unchecked_hash",
+    precompile_optimize_level = 1,
+    precompile_source_retention = "keep_source",
+    pyi_deps = [":types"],
+    pyi_srcs = ["library.pyi"],
+    srcs_version = "PY3",
+    deps = [":native"],
+)
+
+py_binary(
+    name = "binary",
+    srcs = ["binary.py"],
+    legacy_create_init = 0,
+    pyc_collection = "disabled",
+    python_version = "PY3",
+    stamp = 0,
+    deps = [":library"],
+)
+
+py_test(
+    name = "attributes_test",
+    srcs = ["attributes_test.py"],
+    config_settings = {},
+    legacy_create_init = 0,
+    precompile = "disabled",
+    pyc_collection = "disabled",
+    python_version = "PY3",
+    srcs_version = "PY3",
+    stamp = 0,
+    deps = [":library"],
+)
+
+py_test(
+    name = "main_module_test",
+    srcs = ["main_module_entry.py"],
+    main_module = "python.venv.private.tests.rules_python_compat.main_module_entry",
+)
+
+py_test(
+    name = "interpreter_args_test",
+    srcs = ["interpreter_args_test.py"],
+    interpreter_args = ["-O"],
+)
+
+# The linters of this repo only have dependencies for the default Python
+# version, so targets that change it cannot be linted. This target lints the
+# source they share.
+py_test(
+    name = "python_version_default_test",
+    srcs = ["python_version_test.py"],
+    args = ["3.11"],
+    main = "python_version_test.py",
+)
+
+_NO_LINT_TAGS = [
+    "no_format",
+    "no_lint",
+]
+
+py_test(
+    name = "python_version_test",
+    srcs = ["python_version_test.py"],
+    args = ["3.13"],
+    main = "python_version_test.py",
+    python_version = "3.13",
+    tags = _NO_LINT_TAGS,
+)
+
+py_test(
+    name = "python_version_config_settings_test",
+    srcs = ["python_version_test.py"],
+    args = ["3.14"],
+    config_settings = {
+        "@rules_python//python/config_settings:python_version": "3.14",
+    },
+    main = "python_version_test.py",
+    tags = _NO_LINT_TAGS,
+)
+
+pyi_files_test(
+    name = "pyi_files_test",
+    direct = ["library.pyi"],
+    target_under_test = ":library",
+    transitive = [
+        "library.pyi",
+        "types.pyi",
+    ],
+)

@@ -588,6 +588,7 @@ def main() -> None:
         ]
         if sys.version_info >= (3, 11):
             main_args.append("-P")  # safe paths (available in Python 3.11)
+        main_args.extend(config.get("interpreter_args", []))
         main_args.append(str(args.main))
         main_args.extend(args.main_args)
 

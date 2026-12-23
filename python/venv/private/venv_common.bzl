@@ -20,21 +20,31 @@ def _create_dep_info(*, ctx, deps):
     import_workspaces = []
     imports = []
     srcs = []
+    pyi_files = []
     for dep in deps:
+        runfiles = runfiles.merge(dep[DefaultInfo].default_runfiles)
+
+        # `rules_python` accepts `CcInfo` only targets in `deps`. They have
+        # nothing to import so only their runfiles are of interest.
+        if PyInfo not in dep:
+            continue
+
         info = dep[PyInfo]
         srcs.append(info.transitive_sources)
         imports.append(info.imports)
+        pyi_files.append(getattr(info, "transitive_pyi_files", depset()))
         workspace_name = dep.label.workspace_name
         if not workspace_name:
             workspace_name = ctx.workspace_name
         import_workspaces.append(workspace_name)
-        runfiles = runfiles.merge(dep[DefaultInfo].default_runfiles)
 
     return struct(
         # https://rules-python.readthedocs.io/en/latest/api/rules_python/python/private/py_info.html#PyInfo.imports
         transitive_imports = depset(import_workspaces, transitive = imports),
         # https://rules-python.readthedocs.io/en/latest/api/rules_python/python/private/py_info.html#PyInfo.transitive_sources
         transitive_sources = depset(transitive = srcs, order = "postorder"),
+        # https://rules-python.readthedocs.io/en/latest/api/rules_python/python/private/py_info.html#PyInfo.transitive_pyi_files
+        transitive_pyi_files = depset(transitive = pyi_files),
         # Runfiles from dependencies.
         runfiles = runfiles,
     )
@@ -73,7 +83,7 @@ def _get_imports(*, ctx, imports, transitive_imports):
 
     return depset(result, transitive = [transitive_imports], order = "preorder")
 
-def _create_py_info(*, ctx, imports, srcs, dep_info = None):
+def _create_py_info(*, ctx, imports, srcs, dep_info = None, pyi_srcs = None, pyi_deps = None):
     """Construct a `PyInfo` provider
 
     Args:
@@ -81,6 +91,9 @@ def _create_py_info(*, ctx, imports, srcs, dep_info = None):
         imports (list): The raw `imports` attribute.
         srcs (list): A list of python (`.py`) source files.
         dep_info (struct, optional): Dependency info from the current target.
+        pyi_srcs (list, optional): A list of type definition (`.pyi`) files for `srcs`.
+        pyi_deps (list, optional): Targets that are only needed for type checking. Nothing
+            from them is available at runtime.
 
     Returns:
         PyInfo: A `PyInfo` provider.
@@ -88,7 +101,21 @@ def _create_py_info(*, ctx, imports, srcs, dep_info = None):
     if not dep_info:
         dep_info = _create_dep_info(ctx = ctx, deps = [])
 
+    pyi_srcs = pyi_srcs or []
+    transitive_pyi_files = [
+        # Dependency info made by hand may predate this field.
+        getattr(dep_info, "transitive_pyi_files", depset()),
+    ] + [
+        getattr(dep[PyInfo], "transitive_pyi_files", depset())
+        for dep in (pyi_deps or [])
+        if PyInfo in dep
+    ]
+
     return PyInfo(
+        # https://rules-python.readthedocs.io/en/latest/api/rules_python/python/private/py_info.html#PyInfo.direct_pyi_files
+        direct_pyi_files = depset(pyi_srcs),
+        # https://rules-python.readthedocs.io/en/latest/api/rules_python/python/private/py_info.html#PyInfo.transitive_pyi_files
+        transitive_pyi_files = depset(pyi_srcs, transitive = transitive_pyi_files),
         # https://bazel.build/rules/lib/providers/PyInfo#imports
         imports = _get_imports(
             ctx = ctx,
@@ -103,7 +130,7 @@ def _create_py_info(*, ctx, imports, srcs, dep_info = None):
         ),
     )
 
-def create_venv_config_info(*, label, name, imports, static_repos = None):
+def create_venv_config_info(*, label, name, imports, static_repos = None, interpreter_args = None):
     """Construct info used to create venvs.
 
     Args:
@@ -113,26 +140,25 @@ def create_venv_config_info(*, label, name, imports, static_repos = None):
         static_repos (List, optional): Repos whose files are all source (no generated outputs).
             When set, the process wrapper will resolve `.pth` entries for these repos
             directly from the external directory instead of the runfiles collection.
+        interpreter_args (List, optional): Arguments for the venv's interpreter, placed
+            before the entrypoint.
 
     Returns:
         struct: the data.
     """
-    pth_data = [
-        "{{runfiles_dir}}/{}".format(import_dir)
-        for import_dir in imports
-    ]
+    data = {
+        "label": str(label),
+        "name": name,
+        "pth": [
+            "{{runfiles_dir}}/{}".format(import_dir)
+            for import_dir in imports
+        ],
+    }
     if static_repos:
-        return struct(
-            label = str(label),
-            name = name,
-            pth = pth_data,
-            static_repos = static_repos,
-        )
-    return struct(
-        label = str(label),
-        name = name,
-        pth = pth_data,
-    )
+        data["static_repos"] = static_repos
+    if interpreter_args:
+        data["interpreter_args"] = interpreter_args
+    return struct(**data)
 
 def _rlocationpath(file, workspace_name):
     if file.short_path.startswith("../"):
@@ -368,7 +394,8 @@ def _create_venv_entrypoint(
         runfiles,
         py_toolchain = None,
         name = None,
-        use_source_deps_in_place = None):
+        use_source_deps_in_place = None,
+        interpreter_args = None):
     """Create an executable which constructs a python venv and subprocesses a given entrypoint.
 
     The executable locates everything it needs in runfiles so is for use as the
@@ -391,6 +418,8 @@ def _create_venv_entrypoint(
             already put it, which a caller needs when the venv's contents are read by path and
             those paths have to hold outside this machine: a file referenced in place is named
             through the execution root, and so through the user's checkout and sandbox.
+        interpreter_args (list, optional): Arguments for the venv's interpreter, placed
+            before `main`.
 
     Returns:
         Tuple[File, Runfiles]: The generated entrypoint and associated runfiles.
@@ -419,6 +448,7 @@ def _create_venv_entrypoint(
         name = name,
         use_source_deps_in_place = use_source_deps_in_place,
         render_runfiles = not venv_toolchain.runfiles_enabled,
+        interpreter_args = interpreter_args,
     )
     name = venv.name
 
@@ -478,7 +508,8 @@ def _create_venv_inputs(
         runfiles,
         name,
         use_source_deps_in_place,
-        render_runfiles):
+        render_runfiles,
+        interpreter_args = None):
     """Write the venv config and gather the files a venv is built from.
 
     Args:
@@ -491,6 +522,7 @@ def _create_venv_inputs(
         use_source_deps_in_place (bool): See `_create_venv_entrypoint`.
         render_runfiles (bool): Whether the venv renders its own runfiles
             instead of using a runfiles directory from Bazel.
+        interpreter_args (list, optional): See `_create_venv_entrypoint`.
 
     Returns:
         struct: A struct with the following fields:
@@ -549,6 +581,7 @@ def _create_venv_inputs(
         name = name.replace("/", "_"),
         imports = py_info.imports.to_list(),
         static_repos = static_repos,
+        interpreter_args = interpreter_args,
     )
 
     venv_config = ctx.actions.declare_file("{}.venv_config.json".format(name))
